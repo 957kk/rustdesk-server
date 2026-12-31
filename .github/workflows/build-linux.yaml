@@ -1,0 +1,87 @@
+name: build-linux
+
+# 只构建本项目（fork）的 Linux x86_64 产物，不依赖任何仓库 secrets。
+# 产出：hbbs / hbbr / rustdesk-utils 二进制 + 可直接 docker load 的镜像 tar。
+# 触发方式：Actions 页面手动 Run workflow，或 push 到 master。
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build linux amd64 binaries
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install musl toolchain deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools pkg-config
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+      - name: Build release
+        run: cargo build --release --target x86_64-unknown-linux-musl
+
+      - name: Make binaries executable
+        run: chmod -v a+x target/x86_64-unknown-linux-musl/release/hbbs target/x86_64-unknown-linux-musl/release/hbbr target/x86_64-unknown-linux-musl/release/rustdesk-utils
+
+      - name: Show versions
+        run: |
+          ./target/x86_64-unknown-linux-musl/release/hbbs --version || true
+          ./target/x86_64-unknown-linux-musl/release/hbbr --version || true
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustdesk-server-linux-amd64
+          path: |
+            target/x86_64-unknown-linux-musl/release/hbbs
+            target/x86_64-unknown-linux-musl/release/hbbr
+            target/x86_64-unknown-linux-musl/release/rustdesk-utils
+          if-no-files-found: error
+
+      - name: Build Docker image
+        run: |
+          mkdir -p image
+          cp target/x86_64-unknown-linux-musl/release/hbbs image/hbbs
+          cp target/x86_64-unknown-linux-musl/release/hbbr image/hbbr
+          cp docker-classic/Dockerfile image/Dockerfile
+          docker build -t rustdesk-server-local:latest ./image
+
+      - name: Export Docker image tar
+        run: docker save rustdesk-server-local:latest -o rustdesk-server-local.tar
+
+      - name: Upload Docker image tar
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustdesk-server-image
+          path: rustdesk-server-local.tar
+          if-no-files-found: error
