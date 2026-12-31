@@ -1,8 +1,8 @@
 name: build-linux
 
 # 只构建本项目（fork）的 Linux x86_64 产物，不依赖任何仓库 secrets。
-# 产出：hbbs / hbbr / rustdesk-utils 二进制 + 可直接 docker load 的镜像 tar。
-# 触发方式：Actions 页面手动 Run workflow，或 push 到 master。
+# 产出：hbbs / hbbr / rustdesk-utils 二进制 + 可 docker load 的镜像 tar。
+# 触发：Actions 页面手动 Run workflow，或 push 到 master。
 
 on:
   workflow_dispatch:
@@ -26,15 +26,13 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install musl toolchain deps
+      - name: Install build deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y musl-tools pkg-config
+          sudo apt-get install -y build-essential pkg-config libssl-dev perl
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-linux-musl
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -48,31 +46,31 @@ jobs:
             cargo-${{ runner.os }}-
 
       - name: Build release
-        run: cargo build --release --target x86_64-unknown-linux-musl
+        run: cargo build --release -v
 
       - name: Make binaries executable
-        run: chmod -v a+x target/x86_64-unknown-linux-musl/release/hbbs target/x86_64-unknown-linux-musl/release/hbbr target/x86_64-unknown-linux-musl/release/rustdesk-utils
+        run: chmod -v a+x target/release/hbbs target/release/hbbr target/release/rustdesk-utils
 
       - name: Show versions
         run: |
-          ./target/x86_64-unknown-linux-musl/release/hbbs --version || true
-          ./target/x86_64-unknown-linux-musl/release/hbbr --version || true
+          ./target/release/hbbs --version || true
+          ./target/release/hbbr --version || true
 
       - name: Upload binaries
         uses: actions/upload-artifact@v4
         with:
           name: rustdesk-server-linux-amd64
           path: |
-            target/x86_64-unknown-linux-musl/release/hbbs
-            target/x86_64-unknown-linux-musl/release/hbbr
-            target/x86_64-unknown-linux-musl/release/rustdesk-utils
+            target/release/hbbs
+            target/release/hbbr
+            target/release/rustdesk-utils
           if-no-files-found: error
 
       - name: Build Docker image
         run: |
           mkdir -p image
-          cp target/x86_64-unknown-linux-musl/release/hbbs image/hbbs
-          cp target/x86_64-unknown-linux-musl/release/hbbr image/hbbr
+          cp target/release/hbbs image/hbbs
+          cp target/release/hbbr image/hbbr
           cp docker-classic/Dockerfile image/Dockerfile
           docker build -t rustdesk-server-local:latest ./image
 
