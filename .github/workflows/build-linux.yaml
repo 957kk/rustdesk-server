@@ -1,7 +1,8 @@
 name: build-linux
 
-# Build Linux x86_64 static binaries for this fork (no repo secrets needed).
-# Outputs: hbbs / hbbr / rustdesk-utils binaries + docker image tar.
+# Build Linux x86_64 binaries for this fork (no repo secrets needed).
+# Compiles inside an ubuntu:20.04 container (glibc 2.31) so the produced
+# binaries also run on older distros such as Alibaba Cloud Linux 3 (glibc 2.32).
 # Trigger: manual Run workflow, or push to master.
 
 on:
@@ -13,12 +14,9 @@ on:
 permissions:
   contents: read
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
   build:
-    name: Build linux amd64 binaries
+    name: Build linux amd64 binaries (glibc 2.31)
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout
@@ -26,54 +24,45 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install musl toolchain deps
+      - name: Build in ubuntu:20.04 container
         run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools pkg-config perl
-          which musl-gcc
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE":/src \
+            -w /src \
+            ubuntu:20.04 \
+            bash -c '
+              set -e
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y build-essential pkg-config libssl-dev perl curl ca-certificates
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+              source "$HOME/.cargo/env"
+              cargo build --release
+              chmod -v a+x target/release/hbbs target/release/hbbr target/release/rustdesk-utils
+              ./target/release/hbbs --version || true
+              ./target/release/hbbr --version || true
+            '
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-linux-musl
-
-      - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: cargo-musl-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            cargo-musl-${{ runner.os }}-
-
-      - name: Build release
-        run: cargo build --release --target x86_64-unknown-linux-musl -v
-
-      - name: Verify static binaries
+      - name: Verify binaries
         run: |
-          chmod -v a+x target/x86_64-unknown-linux-musl/release/hbbs target/x86_64-unknown-linux-musl/release/hbbr target/x86_64-unknown-linux-musl/release/rustdesk-utils
-          file target/x86_64-unknown-linux-musl/release/hbbs
-          ldd target/x86_64-unknown-linux-musl/release/hbbs || true
-          ./target/x86_64-unknown-linux-musl/release/hbbs --version || true
-          ./target/x86_64-unknown-linux-musl/release/hbbr --version || true
+          file target/release/hbbs
+          ldd target/release/hbbs || true
 
       - name: Upload binaries
         uses: actions/upload-artifact@v4
         with:
-          name: rustdesk-server-linux-amd64-static
+          name: rustdesk-server-linux-amd64-glibc231
           path: |
-            target/x86_64-unknown-linux-musl/release/hbbs
-            target/x86_64-unknown-linux-musl/release/hbbr
-            target/x86_64-unknown-linux-musl/release/rustdesk-utils
+            target/release/hbbs
+            target/release/hbbr
+            target/release/rustdesk-utils
           if-no-files-found: error
 
       - name: Build Docker image
         run: |
           mkdir -p image
-          cp target/x86_64-unknown-linux-musl/release/hbbs image/hbbs
-          cp target/x86_64-unknown-linux-musl/release/hbbr image/hbbr
+          cp target/release/hbbs image/hbbs
+          cp target/release/hbbr image/hbbr
           cp docker-classic/Dockerfile image/Dockerfile
           docker build -t rustdesk-server-local:latest ./image
 
@@ -83,6 +72,6 @@ jobs:
       - name: Upload Docker image tar
         uses: actions/upload-artifact@v4
         with:
-          name: rustdesk-server-image-static
+          name: rustdesk-server-image-glibc231
           path: rustdesk-server-local.tar
           if-no-files-found: error
